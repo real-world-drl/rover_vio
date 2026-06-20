@@ -1,0 +1,26 @@
+%YAML:1.0
+# IMU noise model for the D435i motion module. Kalibr format.
+#
+# ============================ TODO: CALIBRATE ============================
+# The values below are typical D435i-class starting points, NOT measured for
+# your unit. For good VIO, characterize your IMU with an Allan-variance run
+# (imu_utils / kalibr_allan) over a few hours stationary, and replace these.
+# A common practical hack is to start here and inflate the noise densities 2-5x
+# (VIO tolerates over-stated noise better than under-stated).
+# ========================================================================
+
+imu0:
+  T_i_b:
+    - [1.0, 0.0, 0.0, 0.0]
+    - [0.0, 1.0, 0.0, 0.0]
+    - [0.0, 0.0, 1.0, 0.0]
+    - [0.0, 0.0, 0.0, 1.0]
+  # Continuous-time noise densities and random walks.
+  accelerometer_noise_density: 0.002     # m/s^2 / sqrt(Hz)   TODO measure
+  accelerometer_random_walk:   0.0003    # m/s^3 / sqrt(Hz)   TODO measure
+  gyroscope_noise_density:     0.00016   # rad/s / sqrt(Hz)   TODO measure
+  gyroscope_random_walk:       1.9e-05   # rad/s^2 / sqrt(Hz) TODO measure
+  model: calibrated
+  time_offset: 0.0
+  update_rate: 200.0        # gyro rate; match your --fps-independent IMU rate
+  rostopic: /imu0           # unused (no ROS)

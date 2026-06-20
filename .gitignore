@@ -1,0 +1,18 @@
+# Build output
+build/
+cmake-build-*/
+install/
+
+# Local calibration overrides (keep the templates in config/d435i tracked,
+# ignore per-device calibrations you don't want committed)
+config/**/*.local.yaml
+
+# Editor / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Python
+__pycache__/
+*.pyc

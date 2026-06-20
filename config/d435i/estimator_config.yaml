@@ -1,0 +1,59 @@
+%YAML:1.0
+# OpenVINS estimator config — RealSense D435i, monocular-inertial (left IR).
+#
+# Starting point only. The values you MUST set for your rig are flagged TODO;
+# they live in the two relative files at the bottom (camera intrinsics +
+# cam-IMU extrinsics + IMU noise). See README "Calibration".
+
+verbosity: "INFO"
+
+use_fej: true
+integration: "rk4"
+use_stereo: false           # single left-IR camera
+max_cameras: 1
+
+# Online calibration — leave on; VIO refines these from the seed values.
+calib_cam_extrinsics: true
+calib_cam_intrinsics: true
+calib_cam_timeoffset: true
+calib_imu_intrinsics: false
+calib_imu_g_sensitivity: false
+
+# Filter sizing (defaults are fine for a Pi 5; lower num_pts/max_slam if CPU-bound).
+max_clones: 11
+max_slam: 50
+max_slam_in_update: 25
+max_msckf_in_update: 40
+dt_slam_delay: 2.0
+
+# Feature tracking.
+num_pts: 150
+fast_threshold: 20
+grid_x: 5
+grid_y: 5
+min_px_dist: 15
+knn_ratio: 0.70
+track_frequency: 21.0
+downsample_cameras: false
+histogram_method: "HISTOGRAM"
+use_klt: true
+
+# Initialization. init_imu_thresh is the motion (jerk) threshold that triggers
+# init — TODO tune: too high and it never starts, too low and it inits on noise.
+init_window_time: 2.0
+init_imu_thresh: 0.50
+init_max_disparity: 10.0
+init_max_features: 50
+init_dyn_use: false
+
+gravity_mag: 9.81
+
+# Measurement noise.
+up_msckf_sigma_px: 1.0
+up_msckf_chi2_multipler: 1.0
+up_slam_sigma_px: 1.0
+up_slam_chi2_multipler: 1.0
+
+# Relative paths (resolved next to THIS file) to the calibration sub-configs.
+relative_config_imu: "kalibr_imu_chain.yaml"
+relative_config_imucam: "kalibr_imucam_chain.yaml"

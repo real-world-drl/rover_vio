@@ -1,0 +1,36 @@
+%YAML:1.0
+# Camera intrinsics + camera<-IMU extrinsics for the D435i left IR stream.
+# Kalibr format (OpenVINS reads it directly).
+#
+# ============================ TODO: CALIBRATE ============================
+# Replace ALL numbers below with your rig's values. Two ways:
+#
+#   1. Seed from the factory calibration (fast, good enough to start):
+#        rs-enumerate-devices -c        # prints IR intrinsics (fx fy cx cy)
+#      and read the IMU<->IR extrinsic from the SDK
+#      (rs2::stream_profile::get_extrinsics_to). The D435i IR streams are
+#      already rectified, so distortion is ~0 (radtan zeros).
+#
+#   2. Refine with Kalibr (best accuracy): run a Kalibr cam-IMU calibration
+#      with an aprilgrid; it also gives timeshift_cam_imu. This is what makes
+#      VIO actually good — budget time for it.
+# ========================================================================
+
+cam0:
+  # T_cam_imu: 4x4 transform from IMU frame to camera frame.
+  # PLACEHOLDER identity + small lever arm — REPLACE with your extrinsic.
+  T_cam_imu:
+    - [1.0, 0.0, 0.0, 0.0]
+    - [0.0, 1.0, 0.0, 0.0]
+    - [0.0, 0.0, 1.0, 0.0]
+    - [0.0, 0.0, 0.0, 1.0]
+  camera_model: pinhole
+  # intrinsics: [fx, fy, cx, cy] — PLACEHOLDER for 640x480 IR; REPLACE.
+  intrinsics: [385.0, 385.0, 320.0, 240.0]
+  distortion_model: radtan
+  distortion_coeffs: [0.0, 0.0, 0.0, 0.0]   # IR is rectified; ~0
+  resolution: [640, 480]
+  # Camera-IMU time offset (s). 0 to start; Kalibr estimates it, and OpenVINS
+  # refines it online (calib_cam_timeoffset: true).
+  timeshift_cam_imu: 0.0
+  rostopic: /cam0/image_raw   # unused (no ROS); kept for kalibr-format parsers
