@@ -11,9 +11,9 @@ replacing drift-prone wheel odometry.
  D435i (left IR + IMU) ──callbacks──▶ measurement queue ──worker──▶ OpenVINS
                                                               │
                                                               ▼
-                                              MQTT pose out  rover/vio/pose
+                                       MQTT pose out  r2/slam/odom/tip/pose
                                                               │
-                                              rover_bridge subscribes ───▶ control
+                                              rover_bridge consumers ───▶ control
 ```
 
 It is a **sibling repo** to `rover_bridge` and `RoverLink` (each its own repo,
@@ -37,22 +37,41 @@ toolchain and is reusable on any D435i robot.
 
 ## Dependencies
 
-Built and run on the Pi 5 (aarch64). Install:
+Built and run on the Pi 5, **Ubuntu 24.04 (aarch64)**.
 
-- **librealsense2** (`realsense2`) — Intel RealSense SDK.
-- **OpenCV** (`opencv4`) and **Eigen3**.
-- **paho-mqtt-cpp** (`PahoMqttCpp` / `paho-mqttpp3`, which needs `paho-mqtt-c`).
-- **OpenVINS**, built without ROS (see below).
+Build everything with the **system toolchain** — librealsense, OpenCV, Eigen,
+paho, OpenVINS and `rover_vio` then share one libstdc++/ABI, the binary runs
+standalone (e.g. from systemd, no env to activate), and OpenVINS (a source
+build regardless) links cleanly. Don't mix in conda-forge C++ libs here: Intel
+ships no arm64 `.deb` and Ubuntu doesn't package librealsense, so conda is the
+only *prebuilt* option — but linking conda's libstdc++ against a system-gcc
+OpenVINS build invites ABI pain. Source-build librealsense instead.
+
+From apt:
 
 ```bash
-# Debian/Ubuntu-ish names (RealSense per Intel's apt repo):
-sudo apt install librealsense2-dev libopencv-dev libeigen3-dev \
-                 libpaho-mqttpp-dev libpaho-mqtt-dev cmake build-essential
+sudo apt install build-essential cmake git pkg-config libssl-dev \
+                 libopencv-dev libeigen3-dev libusb-1.0-0-dev libudev-dev \
+                 libpaho-mqtt-dev libpaho-mqttpp-dev
+```
+
+### Building librealsense (from source — no arm64 apt package)
+
+`FORCE_RSUSB_BACKEND=ON` is required on the Pi (no kernel-patched backend).
+
+```bash
+git clone https://github.com/IntelRealSense/librealsense && cd librealsense
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DFORCE_RSUSB_BACKEND=ON \
+      -DBUILD_EXAMPLES=false -DBUILD_PYTHON_BINDINGS=false
+cmake --build build -j4 && sudo cmake --install build
+sudo ./scripts/setup_udev_rules.sh    # USB access without root
 ```
 
 ### Building OpenVINS (no ROS)
 
 ```bash
+# Cloned as a sibling of rover_vio (workspace/robotics/open_vins).
+cd ~/workspace/robotics
 git clone https://github.com/rpng/open_vins
 cd open_vins
 for pkg in ov_core ov_init ov_msckf; do
@@ -64,57 +83,71 @@ done
 ```
 
 This installs the `ov_core` / `ov_init` / `ov_msckf` libraries to `~/.local`.
-`rover_vio`'s CMake finds them via `find_package(ov_msckf)`.
 
-> If your OpenVINS version doesn't export CMake config files, `find_package`
-> will fail. Fallback: clone OpenVINS next to this repo and replace the
-> `find_package(ov_msckf REQUIRED)` line in `CMakeLists.txt` with
-> `add_subdirectory(../open_vins/ov_core ...)` etc. for each package. The
-> integration with OpenVINS is the single most build-specific part — expect to
-> adjust this line for your install.
+> **OpenVINS exports no CMake config** (there is no `ov_msckfConfig.cmake`), so
+> `find_package(ov_msckf)` fails with *"Could not find a package configuration
+> file"*. `rover_vio` therefore locates OpenVINS's libraries and headers
+> **directly** — you pass it the install prefix and the source tree (its
+> `*/src` dirs are the header include roots, which the install step often skips
+> copying). Keep the cloned `open_vins/` source around. This is the single most
+> build-specific part of the project.
 
 ## Build
 
+Point CMake at OpenVINS via `OPENVINS_INSTALL` (libraries) and `OPENVINS_SRC`
+(headers); the rest (librealsense, OpenCV, paho) is on the default search path.
+
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=$HOME/.local
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+      -DOPENVINS_INSTALL=$HOME/.local \
+      -DOPENVINS_SRC=$HOME/workspace/robotics/open_vins
 cmake --build build -j4
 ```
+
+If configuration fails, the error prints exactly which OpenVINS libs/headers it
+found vs. didn't — adjust the two paths above to match your build.
 
 ## Run
 
 ```bash
-# Defaults: left IR 640x480@30, emitter off, broker localhost, topic rover/vio/pose
+# Defaults match rover_bridge: broker darkhorse, topic r2/slam/odom/tip/pose,
+# left IR 640x480@30, emitter off.
 ./build/rover_vio --ov-config config/d435i/estimator_config.yaml
 
-# Custom broker/topic to match rover_bridge:
-./build/rover_vio --broker darkhorse --pose-topic r2/slam/odom/tip/pose
+# Override broker/topic if needed:
+./build/rover_vio --broker localhost --pose-topic rover/vio/pose
 ```
 
 Verify it's publishing (no need for the bridge):
 
 ```bash
-python scripts/pose_echo.py --broker localhost --topic rover/vio/pose
+python scripts/pose_echo.py            # defaults to darkhorse / r2/slam/odom/tip/pose
 ```
 
-Then point `rover_bridge` at it (once its `pose_source` switch is added):
-set `pose_source: vio` and `vio_pose_topic: rover/vio/pose`.
+`rover_vio` publishes to the pose topic `rover_bridge`'s consumers already
+subscribe to, so it drops in as the pose source. Turn off the bridge's
+wheel-odometry pose (`publish_pose: false`) so the two don't both publish there
+— or once the bridge's `pose_source: vio` switch lands, point that at this topic.
 
 ## Calibration
 
 This is where the real accuracy comes from — the engine choice barely matters
-next to it. Three things, all in `config/d435i/`:
+next to it. The factory values get VIO *running* but not *stable* (it drifts
+even sitting still); a proper Kalibr cam-IMU calibration is what makes the pose
+hold. **Full step-by-step workflow: [CALIBRATION.md](CALIBRATION.md).**
 
-1. **Camera intrinsics** (`kalibr_imucam_chain.yaml`) — seed from
-   `rs-enumerate-devices -c` (the IR streams are rectified, so distortion ≈ 0).
-2. **Cam-IMU extrinsics + time offset** (`kalibr_imucam_chain.yaml`) — seed
-   from the factory extrinsic via the RealSense SDK; refine with a Kalibr
-   cam-IMU run for good results.
-3. **IMU noise** (`kalibr_imu_chain.yaml`) — start from the provided typical
-   values (inflate 2-5×), refine with an Allan-variance run.
+Quick orientation — three things, all in `config/d435i/`:
 
-Every value to replace is flagged `TODO`/`PLACEHOLDER` in those files. Running
-with the placeholders will init and produce *a* pose, but it won't be accurate
-until you calibrate.
+1. **Camera intrinsics** (`kalibr_imucam_chain.yaml`) — seed from `--print-calib`
+   (`./build/rover_vio --print-calib`); the IR streams are rectified, distortion ≈ 0.
+2. **Cam-IMU extrinsics + time offset** (`kalibr_imucam_chain.yaml`) — the
+   factory extrinsic from `--print-calib` is an identity-rotation approximation;
+   a Kalibr run finds the true rotation + timeshift (the bit that stops the drift).
+3. **IMU noise** (`kalibr_imu_chain.yaml`) — D435i-realistic values are set;
+   refine with an Allan-variance run for best results.
+
+Record the calibration dataset on the rover with `--record-calib` (Kalibr
+layout); see CALIBRATION.md for the recording motion and the Kalibr steps.
 
 ## Layout
 

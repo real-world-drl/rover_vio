@@ -9,7 +9,7 @@
 
 #include "config.h"
 
-namespace rs2 { class pipeline; }
+namespace rs2 { class pipeline; class frame; }
 
 namespace rover_vio {
 
@@ -21,10 +21,10 @@ namespace rover_vio {
 //   - IR not color: the color sensor is rolling shutter; IR is global shutter.
 //   - Emitter OFF: the projected dot pattern is camera-fixed, not world-fixed,
 //     and would be tracked as bogus features.
-//   - Global-time OFF: use the device hardware clock so camera and IMU stamps
-//     share a monotonic base (VIO is very sensitive to cam-IMU time offset;
-//     the D435i co-timestamps them in firmware — the whole reason to prefer it
-//     over an external IMU).
+//   - Global-time ON: the D435i's IR/depth and motion modules run on separate
+//     hardware clocks; global time maps every sensor onto one common host-clock
+//     base so camera and IMU timestamps are comparable. With it off, the two
+//     live in different domains and VIO can't pair images with IMU readings.
 class RealSenseDriver {
 public:
   // wm = gyro (rad/s), am = accel (m/s^2); both at timestamp t (seconds).
@@ -43,7 +43,8 @@ public:
   void stop();
 
 private:
-  void on_frame(const void *frame);  // takes an rs2::frame (void* to keep header light)
+  void on_frame(const void *frame);       // top-level callback (unwraps framesets)
+  void handle_frame(const rs2::frame &f);  // dispatch one motion/video frame
 
   Options opts_;
   std::unique_ptr<rs2::pipeline> pipe_;

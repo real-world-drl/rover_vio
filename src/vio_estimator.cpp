@@ -24,8 +24,18 @@ VioEstimator::VioEstimator(const std::string &config_path) {
   auto parser = std::make_shared<ov_core::YamlParser>(config_path);
   ov_msckf::VioManagerOptions params;
   params.print_and_load(parser);
+  // NOTE: OpenVINS's successful() flag goes false if ANY param it knows about is
+  // absent from the YAML — including the many optional ones (zupt / aruco /
+  // dynamic-init refinement / IMU intrinsics / timing) that our minimal template
+  // deliberately omits and that fall back to sane built-in defaults. So we warn
+  // rather than abort. The calibration that actually matters (camera intrinsics,
+  // resolution, distortion, T_cam_imu, IMU noise) is loaded above; watch the
+  // "node ... not found" lines to confirm none of *those* are missing. For a
+  // fully-specified config, base it on an OpenVINS example (see README).
   if (!parser->successful()) {
-    throw std::runtime_error("OpenVINS config parse failed: " + config_path);
+    std::cerr << "[vio] WARNING: some OpenVINS params were absent from "
+              << config_path << " and used built-in defaults (see lines above)."
+              << std::endl;
   }
   sys_ = std::make_shared<ov_msckf::VioManager>(params);
   std::cout << "[vio] OpenVINS VioManager constructed from " << config_path

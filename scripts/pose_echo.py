@@ -34,9 +34,9 @@ def on_message(_c, _u, msg):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--broker", default="localhost")
+    ap.add_argument("--broker", default="darkhorse")
     ap.add_argument("--port", type=int, default=1883)
-    ap.add_argument("--topic", default="rover/vio/pose")
+    ap.add_argument("--topic", default="r2/slam/odom/tip/pose")
     args = ap.parse_args()
 
     client = mqtt.Client()

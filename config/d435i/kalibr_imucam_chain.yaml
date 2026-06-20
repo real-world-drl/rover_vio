@@ -16,21 +16,18 @@
 #      VIO actually good — budget time for it.
 # ========================================================================
 
+# Factory D435i calibration: IMU(accel) frame -> IR1 camera.
 cam0:
-  # T_cam_imu: 4x4 transform from IMU frame to camera frame.
-  # PLACEHOLDER identity + small lever arm — REPLACE with your extrinsic.
   T_cam_imu:
-    - [1.0, 0.0, 0.0, 0.0]
-    - [0.0, 1.0, 0.0, 0.0]
-    - [0.0, 0.0, 1.0, 0.0]
+    - [+1.00000000, +0.00000000, +0.00000000, +0.00552000]
+    - [+0.00000000, +1.00000000, +0.00000000, -0.00510000]
+    - [+0.00000000, +0.00000000, +1.00000000, -0.01174000]
     - [0.0, 0.0, 0.0, 1.0]
   camera_model: pinhole
-  # intrinsics: [fx, fy, cx, cy] — PLACEHOLDER for 640x480 IR; REPLACE.
-  intrinsics: [385.0, 385.0, 320.0, 240.0]
+  intrinsics: [383.706451, 383.706451, 321.288513, 237.692123]
   distortion_model: radtan
-  distortion_coeffs: [0.0, 0.0, 0.0, 0.0]   # IR is rectified; ~0
+  distortion_coeffs: [0.000000, 0.000000, 0.000000, 0.000000]
   resolution: [640, 480]
-  # Camera-IMU time offset (s). 0 to start; Kalibr estimates it, and OpenVINS
-  # refines it online (calib_cam_timeoffset: true).
-  timeshift_cam_imu: 0.0
+  timeshift_cam_imu: 0.00269
+  # SDK distortion model id: 4 (0=none, 2=brown-conrady, 4=KB). IR is normally rectified -> coeffs ~0.
   rostopic: /cam0/image_raw   # unused (no ROS); kept for kalibr-format parsers

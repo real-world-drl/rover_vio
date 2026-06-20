@@ -3,6 +3,12 @@ build/
 cmake-build-*/
 install/
 
+# Debug captures + recorded calibration datasets
+tmp/
+*.png
+calib_*/
+*.bag
+
 # Local calibration overrides (keep the templates in config/d435i tracked,
 # ignore per-device calibrations you don't want committed)
 config/**/*.local.yaml

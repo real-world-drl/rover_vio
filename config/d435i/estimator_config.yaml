@@ -4,6 +4,13 @@
 # Starting point only. The values you MUST set for your rig are flagged TODO;
 # they live in the two relative files at the bottom (camera intrinsics +
 # cam-IMU extrinsics + IMU noise). See README "Calibration".
+#
+# This is a MINIMAL config: it omits many optional OpenVINS params (zupt, aruco,
+# dynamic-init refinement, IMU intrinsics, timing), which fall back to built-in
+# defaults — OpenVINS prints a "node ... not found" line for each, harmless. For
+# a fully-specified, better-tuned base, copy one of OpenVINS's own examples
+# (~/workspace/robotics/open_vins/config/*/estimator_config.yaml) and graft in
+# the calibration from the two relative files here.
 
 verbosity: "INFO"
 
@@ -13,8 +20,8 @@ use_stereo: false           # single left-IR camera
 max_cameras: 1
 
 # Online calibration — leave on; VIO refines these from the seed values.
-calib_cam_extrinsics: true
-calib_cam_intrinsics: true
+calib_cam_extrinsics: false
+calib_cam_intrinsics: false
 calib_cam_timeoffset: true
 calib_imu_intrinsics: false
 calib_imu_g_sensitivity: false

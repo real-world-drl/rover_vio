@@ -32,14 +32,20 @@ void RealSenseDriver::start() {
   auto dev = profile.get_device();
   for (auto &sensor : dev.query_sensors()) {
     if (sensor.supports(RS2_OPTION_EMITTER_ENABLED))
-      sensor.set_option(RS2_OPTION_EMITTER_ENABLED, 0.f);  // dots off — see header
+      sensor.set_option(RS2_OPTION_EMITTER_ENABLED, opts_.emitter ? 1.f : 0.f);
+    // Global time ON: the D435i's IR/depth and motion modules have separate
+    // hardware clocks. With global time off, their raw timestamps live in
+    // different domains and aren't comparable, so VIO can't find IMU samples
+    // bracketing each image ("not enough readings") and fusion is inconsistent.
+    // Global time reconciles every sensor onto one common host-clock base.
     if (sensor.supports(RS2_OPTION_GLOBAL_TIME_ENABLED))
-      sensor.set_option(RS2_OPTION_GLOBAL_TIME_ENABLED, 0.f);  // hardware clock
+      sensor.set_option(RS2_OPTION_GLOBAL_TIME_ENABLED, 1.f);
   }
 
   std::cout << "[rs] D435i started: IR" << opts_.ir_index << " " << opts_.width
             << "x" << opts_.height << "@" << opts_.fps
-            << ", accel+gyro, emitter off, global-time off" << std::endl;
+            << ", accel+gyro, emitter " << (opts_.emitter ? "ON" : "off")
+            << ", global-time on" << std::endl;
 }
 
 void RealSenseDriver::stop() {
@@ -55,6 +61,17 @@ void RealSenseDriver::stop() {
 void RealSenseDriver::on_frame(const void *frame) {
   const rs2::frame &f = *static_cast<const rs2::frame *>(frame);
 
+  // A synchronized video stream is delivered as a frameset (composite frame);
+  // motion samples arrive as individual frames. Unwrap framesets so the IR
+  // frame inside actually gets handled — otherwise it silently falls through.
+  if (auto fs = f.as<rs2::frameset>()) {
+    for (const rs2::frame &sub : fs) handle_frame(sub);
+    return;
+  }
+  handle_frame(f);
+}
+
+void RealSenseDriver::handle_frame(const rs2::frame &f) {
   if (auto mf = f.as<rs2::motion_frame>()) {
     const auto stream = mf.get_profile().stream_type();
     const rs2_vector v = mf.get_motion_data();
