@@ -26,15 +26,43 @@ struct Options {
   // RealSense D435i capture. VIO uses the LEFT INFRARED stream: it is global
   // shutter (the color sensor is rolling shutter — bad for VIO), and the IR
   // emitter is disabled so the projected dot pattern doesn't pollute features.
-  int ir_index = 1;        // 1 = left IR, 2 = right IR
+  int ir_index = 1;        // 1 = left IR (cam0), 2 = right IR
   int width = 640;
   int height = 480;
   int fps = 30;
   std::string serial = "";  // optional: pin a specific device by serial
 
+  // Gyro scale. 1.0 = raw (default — diagnose, don't band-aid). The live D435i
+  // feed was seen reading ~2x while recordings read 1x with the same code; root
+  // cause under investigation. Use --gyro-scale only for controlled tests.
+  double gyro_scale = 1.0;
+
+  // --imu-dump PATH: write the exact IMU the LIVE pipeline feeds OpenVINS, in
+  // record_calib's CSV format (ns,wx,wy,wz,ax,ay,az). For diagnosing the live-
+  // vs-recording gyro-scale discrepancy: do a known rotation and integrate this.
+  std::string imu_dump_path = "";
+
+  // IMU stream rates (Hz). 0 = let the SDK pick (D435i defaults gyro 200,
+  // accel 63). The gyro supports 400 Hz — try --gyro-fps 400 to test whether
+  // the 2x over-rotation is a 200 Hz-specific scaling quirk (then no scale hack).
+  int gyro_fps = 0;
+  int accel_fps = 0;
+
+  // --stereo: stream BOTH IR cameras and feed stereo to OpenVINS. Per-frame
+  // metric depth from the baseline keeps pure in-place rotation from diverging
+  // (mono can't observe depth without parallax). Must match the estimator YAML
+  // (use_stereo: true, max_cameras: 2) and needs a cam1 block calibrated in
+  // kalibr_imucam_chain.yaml. Default off (mono) until that calibration exists.
+  bool stereo = false;
+
   // Publish only every Nth VIO update (1 = every camera frame). VIO runs at
   // camera rate (~30 Hz); rover_bridge is happy with that.
   int publish_decimation = 1;
+
+  // Publish in a ROVER BODY frame (REP-103: x-forward, y-left, z-up) with the
+  // initial heading zeroed — instead of OpenVINS's native optical/global frame
+  // (z-forward, y-down, arbitrary init yaw). --raw-yaw disables it (native frame).
+  bool align_initial_yaw = true;
 
   // --print-calib: dump factory intrinsics/extrinsics for the config and exit,
   // instead of running VIO.

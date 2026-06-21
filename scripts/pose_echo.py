@@ -23,11 +23,17 @@ def on_message(_c, _u, msg):
         d = json.loads(msg.payload)
         p = d["pose"]["position"]
         o = d["pose"]["orientation"]
-        yaw = math.atan2(2 * (o["w"] * o["z"] + o["x"] * o["y"]),
-                         1 - 2 * (o["y"] ** 2 + o["z"] ** 2))
+        x, y, z, w = o["x"], o["y"], o["z"], o["w"]
+        # Full ZYX (roll-pitch-yaw) decomposition — useful for reading the actual
+        # sensor mounting, not just the (possibly gimbal-prone) yaw.
+        roll = math.atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y))
+        pitch = math.asin(max(-1.0, min(1.0, 2 * (w * y - z * x))))
+        yaw = math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
         print(f"seq={d['header'].get('seq', '?'):>6}  "
-              f"x={p['x']:+.3f}  y={p['y']:+.3f}  z={p['z']:+.3f}  "
-              f"yaw={math.degrees(yaw):+7.1f} deg")
+              f"x={p['x']:+.3f} y={p['y']:+.3f} z={p['z']:+.3f}  "
+              f"q=[{x:+.3f} {y:+.3f} {z:+.3f} {w:+.3f}]  "
+              f"rpy=[{math.degrees(roll):+6.1f} {math.degrees(pitch):+6.1f} "
+              f"{math.degrees(yaw):+6.1f}] deg")
     except (KeyError, json.JSONDecodeError) as e:
         print(f"bad pose payload: {e}", file=sys.stderr)
 

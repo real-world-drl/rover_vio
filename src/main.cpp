@@ -16,9 +16,11 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <cstdint>
 #include <csignal>
 #include <cstring>
 #include <deque>
+#include <fstream>
 #include <iostream>
 #include <mutex>
 #include <string>
@@ -40,8 +42,8 @@ void on_signal(int) { g_running = false; }
 struct Measurement {
   enum Kind { IMU, IMAGE } kind;
   double t = 0.0;
-  Eigen::Vector3d wm, am;  // IMU
-  cv::Mat image;           // IMAGE
+  Eigen::Vector3d wm, am;   // IMU
+  cv::Mat image, image2;    // IMAGE: image=left (cam0), image2=right (cam1, empty=mono)
 };
 
 void print_usage(const char *prog) {
@@ -54,8 +56,14 @@ void print_usage(const char *prog) {
       << "  --frame-id F         header.frame_id (default odom)\n"
       << "  --serial S           pin a specific D435i by serial\n"
       << "  --ir-index N         1=left 2=right IR (default 1)\n"
+      << "  --stereo             stream both IR + stereo VIO (needs use_stereo:true + cam1 calib)\n"
+      << "  --gyro-scale F       scale gyro by F (default 1.0=raw; for controlled tests)\n"
+      << "  --gyro-fps N         request gyro rate N Hz (D435i supports 200/400; 0=SDK default)\n"
+      << "  --accel-fps N        request accel rate N Hz (D435i supports 63/250; 0=SDK default)\n"
+      << "  --imu-dump PATH      write the IMU fed to OpenVINS as CSV (diagnose gyro scale)\n"
       << "  --width N --height N --fps N   IR capture (default 640x480@30)\n"
       << "  --decimation N       publish every Nth VIO update (default 1)\n"
+      << "  --raw-yaw            publish OpenVINS's native optical frame (skip body-frame remap)\n"
       << "  --print-calib        print factory intrinsics/extrinsics for the config, then exit\n"
       << "  --save-frame PATH    save one IR frame (+ brightness) and exit (image-quality check)\n"
       << "  --emitter            keep the IR projector ON (A/B test for feature-poor scenes)\n"
@@ -78,10 +86,16 @@ rover_vio::Options parse_args(int argc, char **argv) {
     else if (a == "--frame-id") o.frame_id = need(i);
     else if (a == "--serial") o.serial = need(i);
     else if (a == "--ir-index") o.ir_index = std::stoi(need(i));
+    else if (a == "--stereo") o.stereo = true;
+    else if (a == "--gyro-scale") o.gyro_scale = std::stod(need(i));
+    else if (a == "--gyro-fps") o.gyro_fps = std::stoi(need(i));
+    else if (a == "--accel-fps") o.accel_fps = std::stoi(need(i));
+    else if (a == "--imu-dump") o.imu_dump_path = need(i);
     else if (a == "--width") o.width = std::stoi(need(i));
     else if (a == "--height") o.height = std::stoi(need(i));
     else if (a == "--fps") o.fps = std::stoi(need(i));
     else if (a == "--decimation") o.publish_decimation = std::stoi(need(i));
+    else if (a == "--raw-yaw") o.align_initial_yaw = false;
     else if (a == "--print-calib") o.print_calib = true;
     else if (a == "--save-frame") o.save_frame_path = need(i);
     else if (a == "--emitter") o.emitter = true;
@@ -117,7 +131,7 @@ int main(int argc, char **argv) {
                                          opts.client_id);
   publisher.connect();
 
-  rover_vio::VioEstimator vio(opts.ov_config);
+  rover_vio::VioEstimator vio(opts.ov_config, opts.align_initial_yaw);
 
   // --- measurement queue + producer callbacks ----------------------------
   std::deque<Measurement> queue;
@@ -128,6 +142,11 @@ int main(int argc, char **argv) {
   // Diagnostic counters (callbacks run on RealSense threads -> atomic).
   std::atomic<size_t> rx_imu{0}, rx_img{0}, published{0};
   std::atomic<bool> vio_init{false};
+  // Debug: raw-gyro integrated angular path (deg). Compares the gyro-only swept
+  // rotation against the VIO estimate, to localize the ~2x over-rotation —
+  // raw≈physical means OpenVINS doubles it; raw≈2x means the gyro feed is 2x.
+  std::atomic<double> gyro_path_deg{0.0};
+  std::atomic<double> imu_dt_ms{0.0};  // avg IMU timestamp spacing — 5ms@200Hz expected
 
   rover_vio::RealSenseDriver driver(opts);
   auto push = [&](Measurement m) {
@@ -143,16 +162,29 @@ int main(int argc, char **argv) {
     Measurement m; m.kind = Measurement::IMU; m.t = t; m.wm = wm; m.am = am;
     push(std::move(m));
   });
-  driver.set_image_callback([&](double t, const cv::Mat &image) {
+  driver.set_image_callback([&](double t, const cv::Mat &left, const cv::Mat &right) {
     ++rx_img;
-    Measurement m; m.kind = Measurement::IMAGE; m.t = t; m.image = image;
+    Measurement m; m.kind = Measurement::IMAGE; m.t = t;
+    m.image = left; m.image2 = right;  // right empty in mono mode
     push(std::move(m));
   });
 
   // --- consumer: the only thread that touches OpenVINS --------------------
   uint64_t seq = 0;
   int since_pub = 0;
+  // Optional IMU dump (diagnostic): exactly what we feed OpenVINS, in
+  // record_calib's CSV format, so the live gyro can be integrated/compared.
+  std::ofstream imu_dump;
+  if (!opts.imu_dump_path.empty()) {
+    imu_dump.open(opts.imu_dump_path);
+    imu_dump.precision(10);
+    imu_dump << "#timestamp [ns],wx [rad/s],wy,wz,ax [m/s^2],ay,az\n";
+    std::cout << "[main] dumping fed IMU to " << opts.imu_dump_path << std::endl;
+  }
   std::thread worker([&] {
+    double prev_imu_t = -1.0;  // for the raw-gyro angular-path debug
+    double first_imu_t = -1.0;
+    long imu_n = 0;
     while (g_running) {
       Measurement m;
       {
@@ -163,9 +195,23 @@ int main(int argc, char **argv) {
         queue.pop_front();
       }
       if (m.kind == Measurement::IMU) {
+        // Raw-gyro angular path: sum |omega|*dt (total swept angle, deg). For a
+        // single-axis spin this ≈ the physical rotation, independent of OpenVINS.
+        if (prev_imu_t > 0.0) {
+          const double dt = m.t - prev_imu_t;
+          if (dt > 0.0 && dt < 0.1)
+            gyro_path_deg = gyro_path_deg + m.wm.norm() * dt * 57.29577951308232;
+        }
+        prev_imu_t = m.t;
+        if (first_imu_t < 0.0) first_imu_t = m.t;
+        else { ++imu_n; imu_dt_ms = (m.t - first_imu_t) / imu_n * 1000.0; }
+        if (imu_dump.is_open())
+          imu_dump << (uint64_t)(m.t * 1e9) << ',' << m.wm.x() << ',' << m.wm.y()
+                   << ',' << m.wm.z() << ',' << m.am.x() << ',' << m.am.y()
+                   << ',' << m.am.z() << '\n';
         vio.feed_imu(m.t, m.wm, m.am);
       } else {
-        vio.feed_camera(m.t, m.image);
+        vio.feed_camera(m.t, m.image, m.image2);
         const bool init = vio.initialized();
         if (init && !vio_init.exchange(true))
           std::cout << "[vio] INITIALIZED — publishing pose" << std::endl;
@@ -200,7 +246,9 @@ int main(int argc, char **argv) {
       { std::lock_guard<std::mutex> lk(mtx); qsz = queue.size(); }
       std::cout << "[stat] img=" << rx_img << " imu=" << rx_imu
                 << " queue=" << qsz << " vio_init=" << (vio_init ? "yes" : "no")
-                << " pub=" << published << std::endl;
+                << " pub=" << published
+                << " gyro_path=" << (long)gyro_path_deg.load() << "deg"
+                << " imu_dt=" << imu_dt_ms.load() << "ms" << std::endl;
     }
   }
 

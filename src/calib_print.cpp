@@ -96,24 +96,42 @@ void save_ir_frame(const Options &o, const std::string &path) {
 
 void record_calib(const Options &o, const std::string &dir, double seconds) {
   namespace fs = std::filesystem;
-  const std::string camdir = (fs::path(dir) / "cam0").string();
-  fs::create_directories(camdir);
+  // Record BOTH IR streams for a stereo cam-IMU calibration: left IR -> cam0,
+  // right IR -> cam1 (Kalibr's multi-cam folder layout). A mono calibration can
+  // still use cam0/ alone. The D435i streams both IR hardware-synced in one
+  // frameset, so the two folders share timestamps.
+  const int left_index = o.ir_index;                 // primary (default 1 = left)
+  const int right_index = (o.ir_index == 1) ? 2 : 1; // the other IR
+  const std::string cam0dir = (fs::path(dir) / "cam0").string();
+  const std::string cam1dir = (fs::path(dir) / "cam1").string();
+  fs::create_directories(cam0dir);
+  fs::create_directories(cam1dir);
   std::ofstream imu_csv((fs::path(dir) / "imu0.csv").string());
   imu_csv.precision(10);
   imu_csv << "#timestamp [ns],wx [rad/s],wy,wz,ax [m/s^2],ay,az\n";
 
   rs2::config cfg;
   if (!o.serial.empty()) cfg.enable_device(o.serial);
-  cfg.enable_stream(RS2_STREAM_INFRARED, o.ir_index, o.width, o.height,
+  cfg.enable_stream(RS2_STREAM_INFRARED, left_index, o.width, o.height,
                     RS2_FORMAT_Y8, o.fps);
-  cfg.enable_stream(RS2_STREAM_ACCEL, RS2_FORMAT_MOTION_XYZ32F);
-  cfg.enable_stream(RS2_STREAM_GYRO, RS2_FORMAT_MOTION_XYZ32F);
+  cfg.enable_stream(RS2_STREAM_INFRARED, right_index, o.width, o.height,
+                    RS2_FORMAT_Y8, o.fps);
+  // Match the live driver's IMU rates (--gyro-fps/--accel-fps) so the recording
+  // and the runtime feed are configured identically.
+  if (o.accel_fps > 0)
+    cfg.enable_stream(RS2_STREAM_ACCEL, RS2_FORMAT_MOTION_XYZ32F, o.accel_fps);
+  else
+    cfg.enable_stream(RS2_STREAM_ACCEL, RS2_FORMAT_MOTION_XYZ32F);
+  if (o.gyro_fps > 0)
+    cfg.enable_stream(RS2_STREAM_GYRO, RS2_FORMAT_MOTION_XYZ32F, o.gyro_fps);
+  else
+    cfg.enable_stream(RS2_STREAM_GYRO, RS2_FORMAT_MOTION_XYZ32F);
 
   // Shared state between the RealSense callback thread(s) and the main loop.
   std::mutex mtx;
   bool have_accel = false;
   double ax = 0, ay = 0, az = 0;
-  size_t n_img = 0, n_imu = 0;
+  size_t n_img0 = 0, n_img1 = 0, n_imu = 0;
 
   auto handle = [&](const rs2::frame &f) {
     if (auto mf = f.as<rs2::motion_frame>()) {
@@ -124,9 +142,12 @@ void record_calib(const Options &o, const std::string &dir, double seconds) {
         ax = v.x; ay = v.y; az = v.z; have_accel = true;
       } else if (st == RS2_STREAM_GYRO && have_accel) {
         // Pair each gyro sample with the latest accel (Kalibr wants one row per
-        // sample: ns, gyro xyz, accel xyz).
+        // sample: ns, gyro xyz, accel xyz). Apply the same gyro_scale as the
+        // live driver so the recording matches what VIO will actually consume
+        // (the live D435i feed reads ~2x; see config.h gyro_scale).
+        const double g = o.gyro_scale;
         const uint64_t ns = static_cast<uint64_t>(mf.get_timestamp() * 1e6);
-        imu_csv << ns << ',' << v.x << ',' << v.y << ',' << v.z << ','
+        imu_csv << ns << ',' << v.x * g << ',' << v.y * g << ',' << v.z * g << ','
                 << ax << ',' << ay << ',' << az << '\n';
         ++n_imu;
       }
@@ -134,12 +155,18 @@ void record_calib(const Options &o, const std::string &dir, double seconds) {
     }
     if (auto vf = f.as<rs2::video_frame>()) {
       if (vf.get_profile().stream_type() != RS2_STREAM_INFRARED) return;
+      const int idx = vf.get_profile().stream_index();
+      const std::string *camdir = nullptr;
+      size_t *counter = nullptr;
+      if (idx == left_index) { camdir = &cam0dir; counter = &n_img0; }
+      else if (idx == right_index) { camdir = &cam1dir; counter = &n_img1; }
+      else return;
       const uint64_t ns = static_cast<uint64_t>(vf.get_timestamp() * 1e6);
       cv::Mat img(cv::Size(vf.get_width(), vf.get_height()), CV_8UC1,
                   const_cast<void *>(vf.get_data()), cv::Mat::AUTO_STEP);
-      cv::imwrite(camdir + "/" + std::to_string(ns) + ".png", img);
+      cv::imwrite(*camdir + "/" + std::to_string(ns) + ".png", img);
       std::lock_guard<std::mutex> lk(mtx);
-      ++n_img;
+      ++(*counter);
     }
   };
 
@@ -165,15 +192,15 @@ void record_calib(const Options &o, const std::string &dir, double seconds) {
   const int total = static_cast<int>(seconds);
   for (int i = 0; i < total; ++i) {
     std::this_thread::sleep_for(std::chrono::seconds(1));
-    size_t ni, nm;
-    { std::lock_guard<std::mutex> lk(mtx); ni = n_img; nm = n_imu; }
-    std::printf("  %d/%ds  img=%zu imu=%zu\r", i + 1, total, ni, nm);
+    size_t n0, n1, nm;
+    { std::lock_guard<std::mutex> lk(mtx); n0 = n_img0; n1 = n_img1; nm = n_imu; }
+    std::printf("  %d/%ds  cam0=%zu cam1=%zu imu=%zu\r", i + 1, total, n0, n1, nm);
     std::fflush(stdout);
   }
   pipe.stop();
   imu_csv.close();
-  std::printf("\n[record] done: %zu images, %zu imu rows -> %s\n", n_img, n_imu,
-              dir.c_str());
+  std::printf("\n[record] done: cam0=%zu cam1=%zu images, %zu imu rows -> %s\n",
+              n_img0, n_img1, n_imu, dir.c_str());
 }
 
 }  // namespace rover_vio

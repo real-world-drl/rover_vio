@@ -30,8 +30,11 @@ public:
   // wm = gyro (rad/s), am = accel (m/s^2); both at timestamp t (seconds).
   using ImuCallback = std::function<void(double t, const Eigen::Vector3d &wm,
                                          const Eigen::Vector3d &am)>;
-  // Single-channel 8-bit IR image at timestamp t (seconds).
-  using ImageCallback = std::function<void(double t, const cv::Mat &image)>;
+  // Synchronized IR pair at timestamp t (seconds): left always present, right
+  // empty in mono mode (opts.stereo == false). Both come from one frameset, so
+  // they share the timestamp (hardware-synced).
+  using ImageCallback =
+      std::function<void(double t, const cv::Mat &left, const cv::Mat &right)>;
 
   explicit RealSenseDriver(const Options &opts);
   ~RealSenseDriver();
@@ -50,6 +53,11 @@ private:
   std::unique_ptr<rs2::pipeline> pipe_;
   ImuCallback imu_cb_;
   ImageCallback image_cb_;
+
+  // IR stream indices: cam0 = left (opts.ir_index), cam1 = right (enabled only
+  // when opts.stereo). The right stream is the other IR (1<->2).
+  int left_index_ = 1;
+  int right_index_ = 2;
 
   // Combine the separately-streamed accel + gyro into OpenVINS-style IMU
   // samples (latest accel held, emitted on each gyro). See cpp for the caveat.
