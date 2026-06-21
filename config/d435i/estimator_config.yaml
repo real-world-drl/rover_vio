@@ -16,11 +16,18 @@ verbosity: "INFO"
 
 use_fej: true
 integration: "rk4"
-use_stereo: false           # single left-IR camera
-max_cameras: 1
+# STEREO active (2026-06-21): cam1 is calibrated in kalibr_imucam_chain.yaml.
+# Stereo gives per-frame depth so in-place rotation no longer diverges. Run
+# rover_vio with --stereo so the driver streams both IR.
+use_stereo: true
+max_cameras: 2
 
-# Online calibration — leave on; VIO refines these from the seed values.
-calib_cam_extrinsics: false
+# Online calibration. extrinsics + timeoffset ON to polish the small mismatch
+# from the combined (stereo-camera + mono-cam-IMU) seed — well-conditioned under
+# stereo (unlike the mono pure-rotation case). intrinsics OFF: the stereo
+# intrinsics are already tight (±0.56 px) and jointly consistent with the
+# baseline, so don't let them drift.
+calib_cam_extrinsics: true
 calib_cam_intrinsics: false
 calib_cam_timeoffset: true
 calib_imu_intrinsics: false

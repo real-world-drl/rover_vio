@@ -1,0 +1,16 @@
+# Kalibr AprilGrid target description for the cam-IMU calibration.
+# NOTE: plain YAML, no "%YAML:1.0" directive — Kalibr reads this with PyYAML,
+# which rejects OpenCV's "%YAML:1.0" header. (This file is Kalibr-only; the
+# OpenVINS-side configs keep the header because OpenCV FileStorage needs it.)
+# Matches the A3 sheet generated with:
+#   rosrun kalibr kalibr_create_target_pdf --type apriltag \
+#     --nx 6 --ny 8 --tsize 0.03 --tspace 0.3 a3_aprilgrid
+#
+# IMPORTANT: print at 100% / actual size, then caliper a black tag edge and the
+# gap, and set tagSize below to the MEASURED value (tagSpacing is a ratio, so it
+# is unaffected by print scaling). See CALIBRATION.md.
+target_type: 'aprilgrid'
+tagCols: 6              # tags across (--nx)
+tagRows: 8             # tags down  (--ny)
+tagSize: 0.0358         # measured black tag edge length [m] (nominal 30 mm)
+tagSpacing: 0.3        # gap / tagSize ratio (--tspace)
