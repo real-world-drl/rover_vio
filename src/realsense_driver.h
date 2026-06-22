@@ -3,6 +3,8 @@
 #pragma once
 
 #include <Eigen/Core>
+#include <atomic>
+#include <cstddef>
 #include <functional>
 #include <memory>
 #include <opencv2/core.hpp>
@@ -45,9 +47,15 @@ public:
   void start();   // configures + starts the pipeline (throws on failure)
   void stop();
 
+  // Count of IMU samples whose accel/gyro magnitude was clamped (impact spikes).
+  std::size_t imu_clamp_count() const { return imu_clamped_.load(); }
+
 private:
   void on_frame(const void *frame);       // top-level callback (unwraps framesets)
   void handle_frame(const rs2::frame &f);  // dispatch one motion/video frame
+  // Saturate |v| to max_mag (preserving direction); counts when it fires.
+  // max_mag <= 0 disables (returns v unchanged).
+  Eigen::Vector3d clamp_spike(const Eigen::Vector3d &v, double max_mag);
 
   Options opts_;
   std::unique_ptr<rs2::pipeline> pipe_;
@@ -58,6 +66,8 @@ private:
   // when opts.stereo). The right stream is the other IR (1<->2).
   int left_index_ = 1;
   int right_index_ = 2;
+
+  std::atomic<std::size_t> imu_clamped_{0};  // impact-spike clamp counter
 
   // Combine the separately-streamed accel + gyro into OpenVINS-style IMU
   // samples (latest accel held, emitted on each gyro). See cpp for the caveat.

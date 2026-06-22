@@ -60,6 +60,8 @@ void print_usage(const char *prog) {
       << "  --gyro-scale F       scale gyro by F (default 1.0=raw; for controlled tests)\n"
       << "  --gyro-fps N         request gyro rate N Hz (D435i supports 200/400; 0=SDK default)\n"
       << "  --accel-fps N        request accel rate N Hz (D435i supports 63/250; 0=SDK default)\n"
+      << "  --accel-clamp M      clamp |accel| to M m/s^2 to reject impact spikes (default 30; 0=off)\n"
+      << "  --gyro-clamp M       clamp |gyro| to M rad/s to reject impact spikes (default 8; 0=off)\n"
       << "  --imu-dump PATH      write the IMU fed to OpenVINS as CSV (diagnose gyro scale)\n"
       << "  --width N --height N --fps N   IR capture (default 640x480@30)\n"
       << "  --decimation N       publish every Nth VIO update (default 1)\n"
@@ -90,6 +92,8 @@ rover_vio::Options parse_args(int argc, char **argv) {
     else if (a == "--gyro-scale") o.gyro_scale = std::stod(need(i));
     else if (a == "--gyro-fps") o.gyro_fps = std::stoi(need(i));
     else if (a == "--accel-fps") o.accel_fps = std::stoi(need(i));
+    else if (a == "--accel-clamp") o.accel_clamp = std::stod(need(i));
+    else if (a == "--gyro-clamp") o.gyro_clamp = std::stod(need(i));
     else if (a == "--imu-dump") o.imu_dump_path = need(i);
     else if (a == "--width") o.width = std::stoi(need(i));
     else if (a == "--height") o.height = std::stoi(need(i));
@@ -248,7 +252,8 @@ int main(int argc, char **argv) {
                 << " queue=" << qsz << " vio_init=" << (vio_init ? "yes" : "no")
                 << " pub=" << published
                 << " gyro_path=" << (long)gyro_path_deg.load() << "deg"
-                << " imu_dt=" << imu_dt_ms.load() << "ms" << std::endl;
+                << " imu_dt=" << imu_dt_ms.load() << "ms"
+                << " spikes=" << driver.imu_clamp_count() << std::endl;
     }
   }
 

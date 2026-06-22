@@ -48,6 +48,15 @@ struct Options {
   int gyro_fps = 0;
   int accel_fps = 0;
 
+  // Impact-spike limiter. A collision injects a huge IMU spike that VIO
+  // double-integrates into a position run-away. Clamp |accel|/|gyro| magnitude
+  // to physically plausible bounds for a slow rover (accel includes gravity
+  // ~9.8, so 30 ~= 3g is well above normal driving; gyro is above the rover's
+  // max turn rate). This caps the spike WITHOUT low-passing normal motion (a
+  // plain LPF would lag real motion and degrade VIO). 0 disables.
+  double accel_clamp = 30.0;   // m/s^2 (~3g); 0 = off
+  double gyro_clamp = 8.0;     // rad/s (~460 deg/s); 0 = off
+
   // --stereo: stream BOTH IR cameras and feed stereo to OpenVINS. Per-frame
   // metric depth from the baseline keeps pure in-place rotation from diverging
   // (mono can't observe depth without parallax). Must match the estimator YAML

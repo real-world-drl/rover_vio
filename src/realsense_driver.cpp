@@ -72,6 +72,8 @@ void RealSenseDriver::start() {
   std::cout << ") " << opts_.width << "x" << opts_.height << "@" << opts_.fps
             << ", gyro@" << gyro_fps << "Hz accel@" << accel_fps << "Hz"
             << ", gyro_scale=" << opts_.gyro_scale
+            << ", spike-clamp accel=" << opts_.accel_clamp
+            << " gyro=" << opts_.gyro_clamp
             << ", emitter " << (opts_.emitter ? "ON" : "off")
             << ", global-time on" << std::endl;
 }
@@ -121,7 +123,9 @@ void RealSenseDriver::handle_frame(const rs2::frame &f) {
     const double t = mf.get_timestamp() * 1e-3;  // ms -> s
 
     if (stream == RS2_STREAM_ACCEL) {
-      last_accel_ = Eigen::Vector3d(v.x, v.y, v.z);
+      // Clamp impact spikes (collision shock) to a plausible magnitude so VIO
+      // doesn't double-integrate them into a position run-away. See config.h.
+      last_accel_ = clamp_spike(Eigen::Vector3d(v.x, v.y, v.z), opts_.accel_clamp);
       have_accel_ = true;
     } else if (stream == RS2_STREAM_GYRO) {
       if (!have_accel_ || !imu_cb_) return;
@@ -132,7 +136,9 @@ void RealSenseDriver::handle_frame(const rs2::frame &f) {
       // gyro_scale: workaround knob for the observed ~2x over-rotation (set 0.5
       // to test). Only a stopgap — if the root cause is timestamp/dt, fix that.
       const double g = opts_.gyro_scale;
-      imu_cb_(t, Eigen::Vector3d(v.x * g, v.y * g, v.z * g), last_accel_);
+      const Eigen::Vector3d w =
+          clamp_spike(Eigen::Vector3d(v.x * g, v.y * g, v.z * g), opts_.gyro_clamp);
+      imu_cb_(t, w, last_accel_);
     }
     return;
   }
@@ -149,6 +155,17 @@ void RealSenseDriver::handle_frame(const rs2::frame &f) {
     // clone(): the frame's buffer is recycled after the callback returns.
     image_cb_(t, img.clone(), cv::Mat());
   }
+}
+
+Eigen::Vector3d RealSenseDriver::clamp_spike(const Eigen::Vector3d &v,
+                                             double max_mag) {
+  if (max_mag <= 0.0) return v;
+  const double n = v.norm();
+  if (n > max_mag) {
+    ++imu_clamped_;
+    return v * (max_mag / n);
+  }
+  return v;
 }
 
 }  // namespace rover_vio
