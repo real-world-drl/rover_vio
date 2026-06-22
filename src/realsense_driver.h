@@ -50,6 +50,12 @@ public:
   // Count of IMU samples whose accel/gyro magnitude was clamped (impact spikes).
   std::size_t imu_clamp_count() const { return imu_clamped_.load(); }
 
+  // Enable spike clamping only while VIO is tracking. During (re)init the clamp
+  // must be OFF: OpenVINS's static initializer triggers on a sharp accel jerk,
+  // which the clamp would otherwise suppress ("no accel jerk detected"). main
+  // sets this from vio.initialized() each frame.
+  void set_clamp_active(bool v) { clamp_active_.store(v); }
+
 private:
   void on_frame(const void *frame);       // top-level callback (unwraps framesets)
   void handle_frame(const rs2::frame &f);  // dispatch one motion/video frame
@@ -68,6 +74,7 @@ private:
   int right_index_ = 2;
 
   std::atomic<std::size_t> imu_clamped_{0};  // impact-spike clamp counter
+  std::atomic<bool> clamp_active_{false};    // gated on VIO init (see set_clamp_active)
 
   // Combine the separately-streamed accel + gyro into OpenVINS-style IMU
   // samples (latest accel held, emitted on each gyro). See cpp for the caveat.

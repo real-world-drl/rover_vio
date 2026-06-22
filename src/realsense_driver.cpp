@@ -159,7 +159,9 @@ void RealSenseDriver::handle_frame(const rs2::frame &f) {
 
 Eigen::Vector3d RealSenseDriver::clamp_spike(const Eigen::Vector3d &v,
                                              double max_mag) {
-  if (max_mag <= 0.0) return v;
+  // Off until VIO is tracking — the static initializer needs the raw accel jerk
+  // to trigger ("no accel jerk detected" if we suppress it during init).
+  if (max_mag <= 0.0 || !clamp_active_.load()) return v;
   const double n = v.norm();
   if (n > max_mag) {
     ++imu_clamped_;

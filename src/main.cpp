@@ -60,8 +60,8 @@ void print_usage(const char *prog) {
       << "  --gyro-scale F       scale gyro by F (default 1.0=raw; for controlled tests)\n"
       << "  --gyro-fps N         request gyro rate N Hz (D435i supports 200/400; 0=SDK default)\n"
       << "  --accel-fps N        request accel rate N Hz (D435i supports 63/250; 0=SDK default)\n"
-      << "  --accel-clamp M      clamp |accel| to M m/s^2 to reject impact spikes (default 30; 0=off)\n"
-      << "  --gyro-clamp M       clamp |gyro| to M rad/s to reject impact spikes (default 8; 0=off)\n"
+      << "  --accel-clamp M      clamp |accel| to M m/s^2 (impact spikes, while tracking; 0=off, default off)\n"
+      << "  --gyro-clamp M       clamp |gyro| to M rad/s (impact spikes, while tracking; 0=off, default off)\n"
       << "  --imu-dump PATH      write the IMU fed to OpenVINS as CSV (diagnose gyro scale)\n"
       << "  --width N --height N --fps N   IR capture (default 640x480@30)\n"
       << "  --decimation N       publish every Nth VIO update (default 1)\n"
@@ -217,6 +217,9 @@ int main(int argc, char **argv) {
       } else {
         vio.feed_camera(m.t, m.image, m.image2);
         const bool init = vio.initialized();
+        // Clamp IMU spikes only while tracking; off during (re)init so the
+        // static initializer still sees the accel jerk it needs to trigger.
+        driver.set_clamp_active(init);
         if (init && !vio_init.exchange(true))
           std::cout << "[vio] INITIALIZED — publishing pose" << std::endl;
         rover_vio::VioEstimator::Pose p;
