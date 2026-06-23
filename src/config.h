@@ -58,12 +58,12 @@ struct Options {
   double accel_clamp = 0.0;   // m/s^2; 0 = off
   double gyro_clamp = 0.0;    // rad/s; 0 = off
 
-  // --stereo: stream BOTH IR cameras and feed stereo to OpenVINS. Per-frame
-  // metric depth from the baseline keeps pure in-place rotation from diverging
-  // (mono can't observe depth without parallax). Must match the estimator YAML
-  // (use_stereo: true, max_cameras: 2) and needs a cam1 block calibrated in
-  // kalibr_imucam_chain.yaml. Default off (mono) until that calibration exists.
-  bool stereo = false;
+  // Stream BOTH IR cameras and feed stereo to OpenVINS. Per-frame metric depth
+  // from the baseline keeps pure in-place rotation from diverging (mono can't
+  // observe depth without parallax). Default ON now that the stereo cam1 block
+  // is calibrated in kalibr_imucam_chain.yaml and the estimator YAML is set
+  // (use_stereo: true, max_cameras: 2). --mono falls back to single-camera.
+  bool stereo = true;
 
   // Publish only every Nth VIO update (1 = every camera frame). VIO runs at
   // camera rate (~30 Hz); rover_bridge is happy with that.

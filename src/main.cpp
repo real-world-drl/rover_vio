@@ -56,7 +56,8 @@ void print_usage(const char *prog) {
       << "  --frame-id F         header.frame_id (default odom)\n"
       << "  --serial S           pin a specific D435i by serial\n"
       << "  --ir-index N         1=left 2=right IR (default 1)\n"
-      << "  --stereo             stream both IR + stereo VIO (needs use_stereo:true + cam1 calib)\n"
+      << "  --stereo             stream both IR + stereo VIO (default on)\n"
+      << "  --mono               single-IR (mono) VIO instead of the default stereo\n"
       << "  --gyro-scale F       scale gyro by F (default 1.0=raw; for controlled tests)\n"
       << "  --gyro-fps N         request gyro rate N Hz (D435i supports 200/400; 0=SDK default)\n"
       << "  --accel-fps N        request accel rate N Hz (D435i supports 63/250; 0=SDK default)\n"
@@ -89,6 +90,7 @@ rover_vio::Options parse_args(int argc, char **argv) {
     else if (a == "--serial") o.serial = need(i);
     else if (a == "--ir-index") o.ir_index = std::stoi(need(i));
     else if (a == "--stereo") o.stereo = true;
+    else if (a == "--mono") o.stereo = false;
     else if (a == "--gyro-scale") o.gyro_scale = std::stod(need(i));
     else if (a == "--gyro-fps") o.gyro_fps = std::stoi(need(i));
     else if (a == "--accel-fps") o.accel_fps = std::stoi(need(i));
