@@ -8,13 +8,18 @@ just subscribes (`pose_source: vio`) and feeds it to the waypoint follower,
 replacing drift-prone wheel odometry.
 
 ```
- D435i (left IR + IMU) ──callbacks──▶ measurement queue ──worker──▶ OpenVINS
-                                                              │
-                                                              ▼
-                                       MQTT pose out  r2/slam/odom/tip/pose
-                                                              │
-                                              rover_bridge consumers ───▶ control
+ D435i (stereo IR + IMU) ──callbacks──▶ measurement queue ──worker──▶ OpenVINS
+                                                               │
+                                                               ▼
+                                        MQTT pose out  r2/slam/odom/tip/pose
+                                                               │
+                                               rover_bridge consumers ───▶ control
 ```
+
+VIO runs **stereo by default** (both IR cameras): the fixed baseline gives
+per-frame metric depth, which keeps pure in-place rotation — a small
+differential rover's worst case — from diverging the way a single camera does
+without parallax. `--mono` falls back to a single IR stream.
 
 It is a **sibling repo** to `rover_bridge` and `RoverLink` (each its own repo,
 sharing wire contracts), not a subdir — it has a heavy independent C++/CMake
@@ -26,8 +31,10 @@ toolchain and is reusable on any D435i robot.
   and IMU in firmware and ships factory cam-IMU extrinsics. VIO is brutally
   sensitive to cam-IMU time offset; doing it with a separate IMU on a separate
   clock is the hard-mode version. (The OAK-D Lite also has no IMU.)
-- **Left INFRARED stream, not color.** The color sensor is rolling shutter
-  (bad under motion); the IR cameras are global shutter.
+- **INFRARED streams, not color.** The color sensor is rolling shutter (bad
+  under motion); the IR cameras are global shutter. Both IR cameras feed
+  OpenVINS as a stereo pair by default — the baseline gives metric depth so
+  in-place rotation stays bounded (`--mono` uses just the left IR).
 - **IR emitter OFF.** The projected dot pattern is fixed to the camera, not the
   world — it would be tracked as bogus features.
 - **Separate process, MQTT seam.** Process isolation (a VIO crash doesn't take
@@ -111,12 +118,33 @@ found vs. didn't — adjust the two paths above to match your build.
 
 ```bash
 # Defaults match rover_bridge: broker darkhorse, topic r2/slam/odom/tip/pose,
-# left IR 640x480@30, emitter off.
+# stereo IR 640x480@30, emitter off, body-frame pose output.
 ./build/rover_vio --ov-config config/d435i/estimator_config.yaml
 
 # Override broker/topic if needed:
 ./build/rover_vio --broker localhost --pose-topic rover/vio/pose
+
+# Single-camera fallback. --mono only changes the driver, so for it to fully
+# take effect also set use_stereo:false / max_cameras:1 in the estimator YAML:
+./build/rover_vio --mono
 ```
+
+`--help` lists every flag. The ones worth knowing:
+
+- `--mono` — single left-IR VIO instead of the default stereo.
+- `--raw-yaw` — publish OpenVINS's native optical/global frame (z-forward,
+  y-down, arbitrary init yaw). By default the pose is remapped to a **rover body
+  frame** (REP-103: x-forward, y-left, z-up) with the initial heading zeroed, so
+  `rover_bridge` gets an odom-like frame aligned to where the rover started.
+- `--decimation N` — publish only every Nth VIO update (VIO runs at camera rate).
+- `--accel-clamp M` / `--gyro-clamp M` — opt-in impact-spike limiter (default
+  off). A collision injects an IMU spike that VIO double-integrates into a
+  position run-away; clamping `|accel|`/`|gyro|` caps it (only while tracking, so
+  it doesn't eat the static-init jerk). For **driving** tests, not hand-shaking —
+  a hand-held jerk also exceeds the bound and breaks tracking. Suggested when on:
+  `--accel-clamp 30 --gyro-clamp 8`.
+- `--gyro-scale`, `--gyro-fps`, `--accel-fps`, `--imu-dump` — IMU diagnostics
+  (see *Known limitations* on the live-vs-recording gyro-scale discrepancy).
 
 Verify it's publishing (no need for the bridge):
 
@@ -138,11 +166,15 @@ hold. **Full step-by-step workflow: [CALIBRATION.md](CALIBRATION.md).**
 
 Quick orientation — three things, all in `config/d435i/`:
 
-1. **Camera intrinsics** (`kalibr_imucam_chain.yaml`) — seed from `--print-calib`
-   (`./build/rover_vio --print-calib`); the IR streams are rectified, distortion ≈ 0.
-2. **Cam-IMU extrinsics + time offset** (`kalibr_imucam_chain.yaml`) — the
-   factory extrinsic from `--print-calib` is an identity-rotation approximation;
-   a Kalibr run finds the true rotation + timeshift (the bit that stops the drift).
+1. **Stereo camera intrinsics** (`kalibr_imucam_chain.yaml`, cam0 + cam1) — use
+   the **factory IR intrinsics** (`--print-calib`), zero distortion, both cams
+   identical, factory 50.1 mm baseline. The IR is factory-rectified, so letting
+   Kalibr fit distortion overfits noise and drifts the focal length — don't.
+2. **Cam-IMU extrinsics + time offset** (`kalibr_imucam_chain.yaml`) — this is
+   the *only* thing Kalibr solves here; the factory extrinsic from `--print-calib`
+   is an identity-rotation approximation, and the Kalibr run finds the true
+   rotation + timeshift (the bit that stops the drift). The estimator also
+   refines extrinsics + timeoffset online, but **not** intrinsics.
 3. **IMU noise** (`kalibr_imu_chain.yaml`) — D435i-realistic values are set;
    refine with an Allan-variance run for best results.
 
@@ -155,22 +187,44 @@ layout); see CALIBRATION.md for the recording motion and the Kalibr steps.
 CMakeLists.txt              # deps + OpenVINS integration (the build-specific bit)
 src/
   main.cpp                  # queue + worker; wires RealSense -> OpenVINS -> MQTT
-  realsense_driver.{h,cpp}  # D435i: left IR (GS, emitter off) + accel/gyro
+  realsense_driver.{h,cpp}  # D435i: stereo IR (GS, emitter off) + accel/gyro
   vio_estimator.{h,cpp}     # OpenVINS VioManager wrapper -> global IMU pose
   mqtt_pose_publisher.{h,cpp}
   pose_json.h               # the shared PoseStamped JSON contract
   config.h                  # CLI-populated options
-config/d435i/               # OpenVINS estimator + calibration templates (TODO)
+config/d435i/               # OpenVINS estimator + Kalibr cam-IMU calibration
+  estimator_config.yaml     #   OpenVINS estimator (use_stereo, max_cameras 2)
+  kalibr_imucam_chain.yaml  #   stereo intrinsics + cam-IMU extrinsics/timeshift
+  kalibr_imu_chain.yaml     #   IMU noise (OpenVINS-side)
+  aprilgrid.yaml            #   Kalibr calibration target
+  imu_kalibr.yaml           #   IMU noise (Kalibr-side input)
 scripts/pose_echo.py        # subscribe + print, to verify output
 ```
 
 ## Known limitations / next steps
 
-- **Calibration placeholders** must be replaced before the pose is trustworthy.
+- **Calibration** is real now (factory stereo intrinsics + a Kalibr cam-IMU
+  solve), but the IMU-noise values are still defaults — run Allan variance for
+  the trustworthy numbers. See [CALIBRATION.md](CALIBRATION.md).
 - **IMU sync** holds the latest accel per gyro sample; linear interpolation to
   the gyro timestamp is more correct (see `realsense_driver.cpp`).
+- **Live-vs-recording gyro scale.** The live D435i feed was seen reading ~2×
+  while a recording of the same motion read 1× through the same code; root cause
+  is still under investigation. `--gyro-scale`/`--gyro-fps`/`--imu-dump` exist to
+  diagnose it — don't band-aid with `--gyro-scale` outside controlled tests.
+- **Zero-velocity updates (ZUPT) — the next step.** When the rover bumps an
+  obstacle and stalls, the wheels stop but the IMU spike keeps integrating, so
+  the estimated position runs away even though the rover is physically still.
+  The `--accel-clamp`/`--gyro-clamp` limiter above only caps the spike's
+  magnitude; the real fix is OpenVINS's ZUPT (`try_zupt: true` +
+  `zupt_max_velocity` / `zupt_noise_multiplier` / `zupt_max_disparity`), which
+  detects the stationary state and hard-constrains velocity to zero. It's
+  currently omitted from `estimator_config.yaml` (defaults off) — enabling and
+  tuning it is the planned follow-up. A wheel-odometry "stopped" signal from
+  `rover_bridge` could gate it more reliably than the vision/IMU disparity test.
 - **Fast in-place spins** are the VIO failure mode for a small differential
-  rover (rotation-dominant, low translation) — keep `rover_bridge`'s wheel
-  odometry around as a fallback / future fusion input rather than deleting it.
+  rover (rotation-dominant, low translation). Stereo helps (metric depth without
+  parallax), but keep `rover_bridge`'s wheel odometry around as a fallback /
+  future fusion input rather than deleting it.
 - **OpenVINS API** here targets recent master; symbol names are flagged in
   `vio_estimator.cpp` if your version differs.
