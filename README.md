@@ -228,3 +228,9 @@ scripts/pose_echo.py        # subscribe + print, to verify output
   future fusion input rather than deleting it.
 - **OpenVINS API** here targets recent master; symbol names are flagged in
   `vio_estimator.cpp` if your version differs.
+
+## License
+
+[Apache License 2.0](LICENSE) — © 2026 Peter Bohm. Every source file carries an
+`SPDX-License-Identifier: Apache-2.0` header. OpenVINS (GPLv3) is a separate
+dependency you build and link yourself, not vendored here.
