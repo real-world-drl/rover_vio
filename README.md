@@ -221,16 +221,22 @@ scripts/pose_echo.py        # subscribe + print, to verify output
   while a recording of the same motion read 1× through the same code; root cause
   is still under investigation. `--gyro-scale`/`--gyro-fps`/`--imu-dump` exist to
   diagnose it — don't band-aid with `--gyro-scale` outside controlled tests.
-- **Zero-velocity updates (ZUPT) — the next step.** When the rover bumps an
-  obstacle and stalls, the wheels stop but the IMU spike keeps integrating, so
-  the estimated position runs away even though the rover is physically still.
-  The `--accel-clamp`/`--gyro-clamp` limiter above only caps the spike's
-  magnitude; the real fix is OpenVINS's ZUPT (`try_zupt: true` +
-  `zupt_max_velocity` / `zupt_noise_multiplier` / `zupt_max_disparity`), which
-  detects the stationary state and hard-constrains velocity to zero. It's
-  currently omitted from `estimator_config.yaml` (defaults off) — enabling and
-  tuning it is the planned follow-up. A wheel-odometry "stopped" signal from
-  `rover_bridge` could gate it more reliably than the vision/IMU disparity test.
+- **Zero-velocity updates (ZUPT) — now ON, needs a hardware run to confirm.**
+  When the rover bumps an obstacle and stalls, the wheels stop but the collision
+  spike keeps integrating, so the estimate runs away even though the rover is
+  physically still. The `--accel-clamp`/`--gyro-clamp` limiter above only caps
+  the spike's magnitude; ZUPT is the real fix, and `estimator_config.yaml` now
+  enables it (`try_zupt: true`, `zupt_max_velocity: 0.05`,
+  `zupt_max_disparity: 0.5`, `zupt_noise_multiplier: 10`,
+  `zupt_only_at_beginning: false`) with the thresholds derived from this rover's
+  speeds — see the comment block there for the arithmetic. **Unverified on
+  hardware:** the failure to watch for is the mirror image, a ZUPT that misfires
+  while creeping and freezes position. Test by driving slowly in a straight line
+  and confirming the pose keeps advancing, then by bumping an obstacle and
+  confirming it re-anchors. Loosen `zupt_max_disparity` if it never fires,
+  tighten `zupt_max_velocity` if it fires while moving. A wheel-odometry
+  "stopped" signal from `rover_bridge` would gate it more reliably than the
+  vision/IMU disparity test, and is still the better long-term answer.
 - **Fast in-place spins** are the VIO failure mode for a small differential
   rover (rotation-dominant, low translation). Stereo helps (metric depth without
   parallax), but keep `rover_bridge`'s wheel odometry around as a fallback /

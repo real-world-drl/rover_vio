@@ -5,7 +5,7 @@
 # they live in the two relative files at the bottom (camera intrinsics +
 # cam-IMU extrinsics + IMU noise). See README "Calibration".
 #
-# This is a MINIMAL config: it omits many optional OpenVINS params (zupt, aruco,
+# This is a MINIMAL config: it omits many optional OpenVINS params (aruco,
 # dynamic-init refinement, IMU intrinsics, timing), which fall back to built-in
 # defaults — OpenVINS prints a "node ... not found" line for each, harmless. For
 # a fully-specified, better-tuned base, copy one of OpenVINS's own examples
@@ -61,6 +61,36 @@ init_max_features: 50
 init_dyn_use: false
 
 gravity_mag: 9.81
+
+# --- Zero-velocity updates (ZUPT) -------------------------------------------
+# The rover's one remaining VIO failure mode: it bumps an obstacle and stalls,
+# the wheels stop but the collision spike keeps integrating, and the estimate
+# runs away while the rover is physically still. ZUPT detects the stationary
+# state and constrains velocity to zero, re-anchoring the filter once the rover
+# has stopped. This is the intended fix — NOT the --accel-clamp/--gyro-clamp
+# limiter, which only caps spike magnitude and fights the static initializer.
+#
+# The risk is the mirror image: a ZUPT that misfires while the rover is *slowly
+# driving* tells the filter it is parked and freezes position. Two gates have to
+# agree before the update is applied, so both are tuned against this rover's
+# actual speeds rather than copied from a handheld/automotive example:
+#
+#   zupt_max_velocity  0.05 m/s — half the rover's slowest deliberate crawl
+#                      (~0.1 m/s), so normal driving never reaches the gate.
+#   zupt_max_disparity 0.5 px  — the stronger guard, since a moving camera
+#                      produces image motion regardless of the velocity estimate.
+#                      At f≈383 px, 30 fps, ~2 m scene depth, translation gives
+#                      f·v·dt/Z ≈ 0.63 px at 0.1 m/s (rejected), and an in-place
+#                      pivot at 0.5 rad/s gives f·ω·dt ≈ 6.3 px (firmly
+#                      rejected). Standing still leaves only pixel noise.
+#
+# zupt_only_at_beginning MUST stay false: the collision case happens mid-run,
+# long after initialization.
+try_zupt: true
+zupt_max_velocity: 0.05
+zupt_noise_multiplier: 10.0
+zupt_max_disparity: 0.5
+zupt_only_at_beginning: false
 
 # Measurement noise.
 up_msckf_sigma_px: 1.0
