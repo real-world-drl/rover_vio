@@ -11,7 +11,7 @@ replacing drift-prone wheel odometry.
  D435i (stereo IR + IMU) ──callbacks──▶ measurement queue ──worker──▶ OpenVINS
                                                                │
                                                                ▼
-                                        MQTT pose out  r2/slam/odom/tip/pose
+                                        MQTT pose out  gemnav/odometry_vio
                                                                │
                                                rover_bridge consumers ───▶ control
 ```
@@ -117,12 +117,12 @@ found vs. didn't — adjust the two paths above to match your build.
 ## Run
 
 ```bash
-# Defaults match rover_bridge: broker darkhorse, topic r2/slam/odom/tip/pose,
+# Defaults match rover_bridge: broker darkhorse, topic gemnav/odometry_vio,
 # stereo IR 640x480@30, emitter off, body-frame pose output.
 ./build/rover_vio --ov-config config/d435i/estimator_config.yaml
 
 # Override broker/topic if needed:
-./build/rover_vio --broker localhost --pose-topic rover/vio/pose
+./build/rover_vio --broker localhost --pose-topic gemnav/odometry_vio
 
 # Single-camera fallback. --mono only changes the driver, so for it to fully
 # take effect also set use_stereo:false / max_cameras:1 in the estimator YAML:
@@ -149,13 +149,22 @@ found vs. didn't — adjust the two paths above to match your build.
 Verify it's publishing (no need for the bridge):
 
 ```bash
-python scripts/pose_echo.py            # defaults to darkhorse / r2/slam/odom/tip/pose
+python scripts/pose_echo.py            # defaults to darkhorse / gemnav/odometry_vio
 ```
 
-`rover_vio` publishes to the pose topic `rover_bridge`'s consumers already
-subscribe to, so it drops in as the pose source. Turn off the bridge's
-wheel-odometry pose (`publish_pose: false`) so the two don't both publish there
-— or once the bridge's `pose_source: vio` switch lands, point that at this topic.
+`rover_vio` owns `gemnav/odometry_vio`; nothing else publishes there.
+`rover_bridge` consumes it in one of two roles, set by its `pose_source`:
+
+- **`vio`** — the VIO pose drives the waypoint follower, and the bridge
+  republishes it as the active pose on `gemnav/odometry`.
+- **`wheel`** (the bridge's default) — the rover navigates on wheel odometry and
+  this pose is recorded as the **ground-truth reference** on
+  `gemnav/odometry_gt`, so encoder drift can be measured against it. It never
+  touches control in this mode.
+
+Either way the bridge's own pose output stays on its own topic, so there is no
+second publisher on `gemnav/odometry_vio` — the bridge refuses to start if those
+topics are configured to overlap.
 
 ## Calibration
 

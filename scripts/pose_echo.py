@@ -42,7 +42,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--broker", default="darkhorse")
     ap.add_argument("--port", type=int, default=1883)
-    ap.add_argument("--topic", default="r2/slam/odom/tip/pose")
+    ap.add_argument("--topic", default="gemnav/odometry_vio")
     args = ap.parse_args()
 
     client = mqtt.Client()

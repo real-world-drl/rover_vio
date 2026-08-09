@@ -15,11 +15,12 @@ struct Options {
   std::string ov_config = "config/d435i/estimator_config.yaml";
 
   // MQTT output (the shared pose contract). Defaults match rover_bridge's
-  // config: same broker, and the pose topic its consumers already subscribe to
-  // (rover_vio publishes the VIO pose there in place of wheel odometry).
+  // config: same broker, and the gemnav/* topic its consumers subscribe to.
+  // rover_vio owns this topic; rover_bridge consumes it as either the active
+  // pose source (pose_source: vio) or the ground-truth reference.
   std::string broker = "darkhorse";
   int port = 1883;
-  std::string pose_topic = "r2/slam/odom/tip/pose";
+  std::string pose_topic = "gemnav/odometry_vio";
   std::string frame_id = "odom";
   std::string client_id = "rover_vio";
 

@@ -52,7 +52,7 @@ void print_usage(const char *prog) {
       << "  --ov-config PATH     OpenVINS estimator config (default config/d435i/estimator_config.yaml)\n"
       << "  --broker HOST        MQTT broker (default darkhorse)\n"
       << "  --port N             MQTT port (default 1883)\n"
-      << "  --pose-topic T       pose output topic (default r2/slam/odom/tip/pose)\n"
+      << "  --pose-topic T       pose output topic (default gemnav/odometry_vio)\n"
       << "  --frame-id F         header.frame_id (default odom)\n"
       << "  --serial S           pin a specific D435i by serial\n"
       << "  --ir-index N         1=left 2=right IR (default 1)\n"
